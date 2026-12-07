@@ -1,0 +1,9 @@
+.data/
+__pycache__/
+.DS_Store
+.build-venv/
+build/
+dist/
+*.spec
+*.zip
+*.dmg

@@ -1,0 +1,31 @@
+name: Prüfen und Mac-App bauen
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac-app:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Apple Silicon prüfen
+        run: test "$(uname -m)" = arm64
+      - name: Laufzeit vorbereiten
+        run: |
+          python3 -m venv .build-venv
+          .build-venv/bin/python -m pip install -r requirements-build.txt
+      - name: Tests und App-Build
+        run: scripts/build-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ablage-Apple-Silicon
+          path: dist/Ablage-Apple-Silicon.zip
+          if-no-files-found: error
