@@ -7,7 +7,7 @@ Lokaler Datei-Organizer für macOS, Google Drive für Desktop und iCloud Drive.
 `Ablage.app` liegt nach dem Build in `dist`. Sie enthält Python und die PDF-Laufzeit und benötigt zur Nutzung keine Entwicklungswerkzeuge. Für diesen Mac: App in `~/Applications` ablegen und per Doppelklick oder Spotlight öffnen. Im Menü „Ablage → Im Browser öffnen“ lässt sich dieselbe Sitzung im Browser nutzen. Die App muss dafür geöffnet bleiben.
 
 1. Unter „Ablageregeln & Sammelordner“ einen **bestehenden** Drive-Ordner als Sammelordner auswählen. Die App erstellt niemals Ordner in Google Drive.
-2. Dateien hineinziehen oder iCloud Downloads laden und einzelne Dateien auswählen.
+2. Bis zu 20 Dateien gleichzeitig hineinziehen oder auswählen. Größere Mengen laufen über eine Warteschlange. Die Mac-App überträgt bis zu 20 Dateien parallel mit ihrem nativen Upload-Client; Browser können die Zahl gleichzeitig aktiver Verbindungen begrenzen. Die Inhaltsanalyse läuft mit zwei parallelen Prüfungen. Bei einem Fehler werden die übrigen Uploads weiterverarbeitet. Alternativ iCloud Downloads laden und einzelne Dateien auswählen.
 3. Inhaltsanalyse, Dublettenhinweis, vorgeschlagenen Namen und Ziel prüfen und bei Bedarf bearbeiten.
 4. „Auswahl in Drive kopieren“ starten. Fortschritt und Ergebnisse stehen pro Datei in der Liste. Originale bleiben erhalten.
 
@@ -15,7 +15,7 @@ Die Mac-App startet einen Dienst ausschließlich auf `127.0.0.1` mit einem freie
 
 ## Selbst bauen und GitHub
 
-Voraussetzungen für den Build: Apple Silicon Mac, Xcode Command Line Tools und Python 3.9 oder neuer.
+Voraussetzungen für den Build: Apple Silicon Mac, Xcode Command Line Tools und Python 3.10 oder neuer.
 
 ```sh
 python3 -m venv .build-venv
@@ -35,9 +35,9 @@ Für Bilder, Videos und Scan-PDFs gibt es noch keine OCR oder audiovisuelle Inha
 
 ## Dubletten und Geschwindigkeit
 
-Die Schnellprüfung durchsucht Drive rekursiv, vergleicht zunächst Dateigrößen und anschließend SHA-256. So werden identische Dateien auch unter anderen Namen und in anderen Ordnern gefunden. Hashes werden für unveränderte Dateien im Arbeitsspeicher wiederverwendet. Ausgeschlossen sind versteckte Dateien und symbolische Links.
+Die Schnellprüfung durchsucht Drive rekursiv, vergleicht zunächst Dateigrößen und anschließend SHA-256. So werden identische Dateien auch unter anderen Namen und in anderen Ordnern gefunden. Hashes werden innerhalb eines Prüfprozesses für unveränderte Dateien wiederverwendet. Ausgeschlossen sind versteckte Dateien und symbolische Links.
 
-Die Vorprüfung ist auf etwa 1,5 Sekunden, 5.000 Verzeichniseinträge und Quelldateien bis 64 MB begrenzt. Ist die Prüfung unvollständig, wird dies ausdrücklich angezeigt; „keine Dublette“ wird dann nicht behauptet. Cloud-Platzhalter und langsame Dateisystemzugriffe können diese Zeit verlängern. Beim Ablegen wird erneut nach Dubletten gesucht. Große Dateien erhalten weiterhin den Hinweis zur unvollständigen Dublettenprüfung. Dateien mit gleichem Zielnamen und anderem Inhalt werden unabhängig davon niemals überschrieben. Jede neue Kopie wird vollständig per SHA-256 geprüft; die Kopierdauer hängt von der Dateigröße ab.
+Die Vorprüfung ist auf etwa 1,5 Sekunden, 5.000 Verzeichniseinträge und Quelldateien bis 64 MB begrenzt. Ist die Prüfung unvollständig, wird dies ausdrücklich angezeigt; „keine Dublette“ wird dann nicht behauptet. Ein äußerer Prüfprozess beendet langsame Cloud-Zugriffe nach etwa 2,5 Sekunden. Beim Ablegen wird erneut nach Dubletten gesucht. Große Dateien erhalten weiterhin den Hinweis zur unvollständigen Dublettenprüfung. Dateien mit gleichem Zielnamen und anderem Inhalt werden unabhängig davon niemals überschrieben. Jede neue Kopie wird vollständig per SHA-256 geprüft; die Kopierdauer hängt von der Dateigröße ab.
 
 ## Verbindung und Grenzen
 
@@ -48,3 +48,25 @@ Einzelne Uploads sind auf 20 GB begrenzt. Zwischengespeicherte Uploads, Regeln u
 ## Prüfung
 
 `python3 test_server.py` prüft Inhaltsdatum, Dateinamenvorschlag, inhaltsbasierte Regeln, Dubletten unter anderen Namen, Kopien, Originalerhalt, Überschreibschutz und die Sperre neuer Ordner mit temporären Testdaten.
+
+## Speicherorte und Sitemap
+
+Unter „Speicherorte & Laufwerke“ wird eine kompakte Übersicht erkannt: Google Drive und weitere lokal eingebundene Clouds, iCloud, lokale Benutzerordner, das Startlaufwerk sowie angeschlossene bzw. eingebundene Laufwerke unter `/Volumes`. „Lokalen Ordner auswählen“ verwendet in der Mac-App die native Ordnerauswahl. Im Browser kann ein absoluter Pfad hinzugefügt werden.
+
+Die Ordnerstruktur wird erst beim Aufklappen eines Speicherorts gelesen. Pro Ausschnitt gelten zwei Ordnerebenen, bis zu 20 Unterordner je Ebene und insgesamt maximal 200 Einträge sowie ein Zeitbudget. Unvollständige Ausschnitte, getrennte Laufwerke und fehlende Berechtigungen werden angezeigt. Versteckte Einträge und symbolische Links werden übersprungen; Dateiinhalte werden für die Sitemap nicht gelesen. Langsame Laufwerke werden nach spätestens etwa 2,5 Sekunden als unvollständig markiert; die Prüfung läuft in einem getrennten Prozess. Die Kapazitätsanzeige bezieht sich auf das Dateisystem, nicht auf ein Cloud-Kontingent. Zusätzliche Speicherorte bleiben ausschließlich lokal gespeichert. Keine Ordner werden erstellt.
+
+## Sicherheit
+
+Siehe [SECURITY.md](SECURITY.md). Der Dienst ist ausschließlich auf Loopback erreichbar. API-Aufrufe benötigen einen zufälligen, bei jedem Start erneuerten Sitzungsschlüssel. Host- und Herkunftsprüfungen, Schutz vor Framing sowie eine restriktive Content Security Policy verhindern typische Angriffe aus fremden Webseiten. Die native Übertragung akzeptiert nur durch Auswahl oder Drag-and-drop registrierte Dateien, sendet ausschließlich an den eigenen Loopback-Dienst und verwendet keine Cookies, gespeicherten Zugangsdaten oder Weiterleitungen.
+
+Die App meldet sich nicht bei Google oder Apple an und speichert keine Konto-Passwörter oder OAuth-Tokens. Die bereits installierten Synchronisationsprogramme verwalten diese Verbindungen. Das schützt nicht vor bereits eingeschleuster Schadsoftware mit denselben Benutzerrechten. Die App ist noch nicht Apple-notarisiert oder unabhängig sicherheitsgeprüft.
+
+Bereits hochgeladene, noch nicht abgelegte Dateien werden nach einem App-Neustart aus dem privaten Zwischenspeicher wiederhergestellt. Sie werden zunächst nicht ausgewählt und können erneut geprüft werden.
+
+## Zielvorschläge und Bestätigung
+
+Der gewünschte Sammelordner ist `00_Eingang/Manuell zuordnen`. Er muss bereits in der lokalen Drive-Ansicht vorhanden sein; er wird niemals neu erstellt. Der Ordnerindex umfasst auch Unterordner, arbeitet mit einem Zeitlimit und markiert unvollständige Ergebnisse. Die bestehende Drive-Synchronisation muss die aktuelle Cloud-Struktur bereitstellen. Ein in Google Drive online vorhandener, lokal aber nicht verfügbarer Ordner kann noch nicht als Kopierziel verwendet werden.
+
+Die lokale Zuordnung nutzt eindeutige Stichwortregeln und eindeutige Bezüge zwischen Dateiname/lesbarem Inhalt und vorhandenen Ordnernamen. Bei mehreren passenden Zweigen oder fehlendem Bezug wird der Sammelordner vorgeschlagen. Das ist eine nachvollziehbare Heuristik und keine allgemeine semantische KI-Klassifikation. Alle Vorschläge sind änderbar.
+
+Vor jeder Ablage muss „Ziel bestätigen“ für die Datei betätigt werden. Die Bestätigung ist an die Datei, ihre Größe/Änderungszeit, den Namen und das konkrete Ziel gebunden. Änderungen heben die Bestätigung auf; auch der Server weist unbestätigte bzw. veränderte Aufträge ab.

@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     var backend: Process?
@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     var started = false
     var stopping = false
     var output = Data()
+    let uploader=NativeUploadClient()
+    var selectedFiles:[String:URL]=[:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -29,10 +31,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.title = "Ablage"; window.minSize = NSSize(width:780,height:560); window.center(); window.delegate=self
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        web = WKWebView(frame: .zero, configuration:configuration); web.uiDelegate=self;web.navigationDelegate=self
+        configuration.userContentController.add(self,name:"selectStorage")
+        configuration.userContentController.add(self,name:"selectFiles")
+        configuration.userContentController.add(self,name:"uploadFile")
+        let dropWeb=FileDropWebView(frame:.zero,configuration:configuration);dropWeb.onFiles={ [weak self] urls in self?.acceptFiles(urls) };web = dropWeb; web.uiDelegate=self;web.navigationDelegate=self
         window.contentView=web
         web.loadHTMLString("<body style='background:#f4f5ef;color:#285c45;font:20px -apple-system;padding:80px'><h1>◈ Ablage</h1><p>Deine Ablage wird vorbereitet …</p></body>",baseURL:nil)
         window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        uploader.onEvent={ [weak self] id,payload in self?.callJavaScript("nativeUploadEvent",arguments:[id,payload]) }
         startBackend()
     }
     func startBackend() {
@@ -72,8 +78,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         startupTimer?.invalidate()
         let alert=NSAlert();alert.messageText="Ablage konnte nicht starten";alert.informativeText=message;alert.runModal()
     }
-    @objc func about() {NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"Ablage",.applicationVersion:"0.2.0",.credits:NSAttributedString(string:"Dateien prüfen und in vorhandenen Cloud-Ordnern ablegen. Alle Analysen laufen lokal.")])}
+    @objc func about() {NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"Ablage",.applicationVersion:"0.3.0",.credits:NSAttributedString(string:"Dateien prüfen und in vorhandenen Cloud-Ordnern ablegen. Alle Analysen laufen lokal.")])}
     @objc func openBrowser() {if let url=serviceURL {NSWorkspace.shared.open(url)}}
+    func callJavaScript(_ function:String,arguments:[Any]) {
+        guard let data=try? JSONSerialization.data(withJSONObject:arguments),let args=String(data:data,encoding:.utf8) else{return}
+        web.evaluateJavaScript("window.\(function)(...\(args))",completionHandler:nil)
+    }
+    func acceptFiles(_ urls:[URL]) {
+        var files:[[String:Any]]=[]
+        for url in urls {
+            guard let info=try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),info.isRegularFile==true else{continue}
+            let id=UUID().uuidString;selectedFiles[id]=url
+            files.append(["nativeId":id,"name":url.lastPathComponent,"size":info.fileSize ?? 0])
+        }
+        callJavaScript("nativeFilesSelected",arguments:[files])
+    }
+    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,message.frameInfo.securityOrigin.protocol=="http",
+              message.frameInfo.securityOrigin.host=="127.0.0.1",
+              message.frameInfo.securityOrigin.port==serviceURL?.port else{return}
+        if message.name=="uploadFile" {
+            guard let body=message.body as? [String:String],let id=body["fileId"],let file=selectedFiles.removeValue(forKey:id),
+                  let requestID=body["requestId"],let token=body["token"],let service=serviceURL else{return}
+            uploader.upload(file:file,service:service,token:token,requestID:requestID);return
+        }
+        guard message.name=="selectStorage" || message.name=="selectFiles" else{return}
+        let storage=message.name=="selectStorage"
+        let panel=NSOpenPanel();panel.canChooseDirectories=storage;panel.canChooseFiles = !storage;panel.allowsMultipleSelection = !storage
+        panel.message=storage ? "Wähle einen Ordner oder ein Laufwerk für die lesende Speicherübersicht." : "Wähle Dateien aus. Bis zu 20 werden gleichzeitig übertragen."
+        panel.beginSheetModal(for:window) { [weak self] response in
+            guard response == .OK,let self=self else{return}
+            if storage,let url=panel.url {self.callJavaScript("storageLocationSelected",arguments:[url.path])}
+            else {self.acceptFiles(panel.urls)}
+        }
+    }
     func webView(_ webView:WKWebView,runOpenPanelWith parameters:WKOpenPanelParameters,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ([URL]?)->Void) {
         let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.canChooseFiles=true;panel.allowsMultipleSelection=parameters.allowsMultipleSelection
         panel.beginSheetModal(for:window) {response in completionHandler(response == .OK ? panel.urls:nil)}
@@ -94,5 +132,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
     func applicationWillTerminate(_ notification:Notification) {stopping=true;startupTimer?.invalidate();if backend?.isRunning==true {backend?.terminate()}}
 }
-let app=NSApplication.shared
-let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()
+final class FileDropWebView:WKWebView {
+    var onFiles:(([URL])->Void)?
+    override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation {
+        if sender.draggingPasteboard.canReadObject(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) {return .copy}
+        return super.draggingEntered(sender)
+    }
+    override func performDragOperation(_ sender:NSDraggingInfo)->Bool {
+        if let urls=sender.draggingPasteboard.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],!urls.isEmpty {onFiles?(urls);return true}
+        return super.performDragOperation(sender)
+    }
+}
+@main struct AblageMain {
+    static func main() {let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()}
+}

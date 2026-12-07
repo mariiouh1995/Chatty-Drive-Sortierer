@@ -6,6 +6,10 @@ if [ ! -x "$PYTHON" ]; then
   python3 -m venv .build-venv
   .build-venv/bin/python -m pip install -r requirements-build.txt
 fi
+mkdir -p build
+swiftc -O macos/NativeUpload.swift scripts/native-upload-test.swift -o build/native-upload-test
+export NATIVE_UPLOAD_TEST_BINARY="$PWD/build/native-upload-test"
+if command -v node >/dev/null 2>&1; then node scripts/test-upload-queue.cjs; fi
 "$PYTHON" -m unittest discover -s . -p 'test_*.py'
 "$PYTHON" -m PyInstaller --noconfirm --clean --onedir --name ablage-server --add-data 'web:web' --hidden-import analyze_content --collect-all pymupdf server.py
 PACKAGE_DIR=$(mktemp -d /private/tmp/ablage-build.XXXXXX)
@@ -14,7 +18,7 @@ APP="$PACKAGE_DIR/Ablage.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp macos/Info.plist "$APP/Contents/Info.plist"
 ditto --noextattr --norsrc dist/ablage-server "$APP/Contents/Resources/backend"
-swiftc -O -framework AppKit -framework WebKit macos/Ablage.swift -o "$APP/Contents/MacOS/Ablage"
+swiftc -O -framework AppKit -framework WebKit macos/Ablage.swift macos/NativeUpload.swift -o "$APP/Contents/MacOS/Ablage"
 if [ -f macos/Ablage.icns ]; then cp macos/Ablage.icns "$APP/Contents/Resources/"; fi
 /usr/bin/xattr -d com.apple.FinderInfo "$APP/Contents/Resources/backend/_internal/Python3.framework" 2>/dev/null || true
 /usr/bin/xattr -d com.apple.FinderInfo "$APP" 2>/dev/null || true

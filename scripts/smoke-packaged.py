@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
   assert analysis['date']=='2026-12-03',analysis
   assert analysis['method'].startswith('PDF-Text'),analysis
   item.update(analysis)
+  item.update(post('confirm',item))
   result=post('commit',{'items':[item]})
   assert result[0]['ok'],result
   assert (drive/'Eingang'/analysis['proposedName']).read_bytes()==pdf.read_bytes()

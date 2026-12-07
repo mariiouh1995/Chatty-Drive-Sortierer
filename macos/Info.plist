@@ -6,12 +6,15 @@
 <key>CFBundleIdentifier</key><string>com.marioschub.ablage</string>
 <key>CFBundleExecutable</key><string>Ablage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleIconFile</key><string>Ablage</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDownloadsFolderUsageDescription</key><string>Ablage zeigt Downloads an, damit du ausgewählte Dateien prüfen und ablegen kannst.</string>
 <key>NSDocumentsFolderUsageDescription</key><string>Ablage verarbeitet nur die von dir ausgewählten Dateien.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Ablage zeigt die Ordnerstruktur deiner gewählten Speicherorte.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Ablage zeigt eine lesende Übersicht deiner angeschlossenen Laufwerke.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>Ablage zeigt die Ordnerstruktur deiner eingebundenen Netzlaufwerke.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
