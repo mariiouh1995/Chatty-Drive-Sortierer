@@ -9,7 +9,7 @@ fi
 mkdir -p build
 swiftc -O macos/NativeUpload.swift scripts/native-upload-test.swift -o build/native-upload-test
 export NATIVE_UPLOAD_TEST_BINARY="$PWD/build/native-upload-test"
-if command -v node >/dev/null 2>&1; then node scripts/test-upload-queue.cjs; fi
+if command -v node >/dev/null 2>&1; then node scripts/test-upload-queue.cjs; node scripts/test-review.cjs; fi
 "$PYTHON" -m unittest discover -s . -p 'test_*.py'
 "$PYTHON" -m PyInstaller --noconfirm --clean --onedir --name ablage-server --add-data 'web:web' --hidden-import analyze_content --collect-all pymupdf server.py
 PACKAGE_DIR=$(mktemp -d /private/tmp/ablage-build.XXXXXX)
