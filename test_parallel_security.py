@@ -1,4 +1,4 @@
-import concurrent.futures, json, tempfile, threading, unittest, os, subprocess
+import concurrent.futures, json, tempfile, threading, unittest, os, subprocess, time
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -51,6 +51,36 @@ class ParallelAndSecurity(unittest.TestCase):
   self.assertFalse(json.load(self.request('/api/commit',{'items':[changed]}))[0]['ok'])
   self.assertTrue(json.load(self.request('/api/commit',{'items':[item]}))[0]['ok'])
   self.assertTrue((target/'policy.txt').exists())
+ def test_batch_approval_and_policy_change(self):
+  items=[json.load(self.request('/api/upload?name=doc-'+str(i)+'.txt',('body '+str(i)).encode())) for i in range(2)]
+  for item in items:item['folder']='Eingang'
+  results=json.load(self.request('/api/confirm-batch',{'items':items}))
+  self.assertTrue(all(r['ok'] for r in results))
+  for item,result in zip(items,results):item['confirmation']=result['confirmation']
+  items[0]['proposedName']='changed.txt'
+  self.assertFalse(json.load(self.request('/api/commit',{'items':[items[0]]}))[0]['ok'])
+  self.request('/api/config',{'fallback':'Eingang','rules':[],'naming':'standardize'}).close()
+  self.assertFalse(json.load(self.request('/api/commit',{'items':[items[1]]}))[0]['ok'])
+  results=json.load(self.request('/api/confirm-batch',{'items':items}))
+  for item,result in zip(items,results):item['confirmation']=result['confirmation']
+  self.assertTrue(all(r['ok'] for r in json.load(self.request('/api/commit',{'items':items}))))
+ def test_prepared_downloads_are_read_only_and_require_approval(self):
+  from policy import prepare,read
+  source=app.DOWNLOADS/'Nested';source.mkdir();file=source/'offer.txt';file.write_text('Angebot Testprojekt')
+  os.utime(file,(time.time()-700,time.time()-700))
+  photo=app.DOWNLOADS/'photo.jpg';photo.write_bytes(b'photo');os.utime(photo,(time.time()-700,time.time()-700))
+  before=file.read_bytes();snapshot=prepare(app.DATA,app.DOWNLOADS)
+  self.assertEqual(len(snapshot['items']),1);self.assertEqual(file.read_bytes(),before)
+  candidates=json.load(self.request('/api/candidates'));self.assertEqual(len(candidates),1)
+  item=candidates[0];item['folder']='Eingang'
+  self.assertFalse(json.load(self.request('/api/commit',{'items':[item]}))[0]['ok'])
+  item.update(json.load(self.request('/api/confirm',item)))
+  self.assertTrue(json.load(self.request('/api/commit',{'items':[item]}))[0]['ok'])
+  self.assertEqual(json.load(self.request('/api/candidates')),[]);self.assertTrue(file.exists());self.assertEqual(file.read_bytes(),before)
+  self.assertFalse(read(app.DATA)['safety']['create_folders'])
+ def test_connection_does_not_claim_cloud_success(self):
+  state=json.load(self.request('/api/state'))
+  self.assertEqual(state['connection']['local'],'readable');self.assertEqual(state['connection']['cloud'],'unverified')
  def test_twenty_simultaneous_uploads(self):
   self.run_twenty(False)
  @unittest.skipUnless(os.environ.get("NATIVE_UPLOAD_TEST_BINARY"),"Nativer Testclient wird beim Mac-Build kompiliert")

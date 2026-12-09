@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         startupTimer?.invalidate()
         let alert=NSAlert();alert.messageText="Ablage konnte nicht starten";alert.informativeText=message;alert.runModal()
     }
-    @objc func about() {NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"Ablage",.applicationVersion:"0.3.0",.credits:NSAttributedString(string:"Dateien prüfen und in vorhandenen Cloud-Ordnern ablegen. Alle Analysen laufen lokal.")])}
+    @objc func about() {NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"Ablage",.applicationVersion:"0.4.0",.credits:NSAttributedString(string:"Dateien prüfen und in vorhandenen Cloud-Ordnern ablegen. Alle Analysen laufen lokal.")])}
     @objc func openBrowser() {if let url=serviceURL {NSWorkspace.shared.open(url)}}
     func callJavaScript(_ function:String,arguments:[Any]) {
         guard let data=try? JSONSerialization.data(withJSONObject:arguments),let args=String(data:data,encoding:.utf8) else{return}

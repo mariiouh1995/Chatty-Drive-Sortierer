@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 import hashlib, hmac, json, os, re, secrets, shutil, sqlite3, threading, unicodedata, webbrowser, sys, argparse, time
 from pathlib import Path
+if '--prepare-downloads' in sys.argv:
+    from policy import prepare
+    os.umask(0o077)
+    result=prepare(Path(os.environ.get('ABLAGE_DATA_DIR',str(Path.home()/'Library/Application Support/Ablage'))),Path(os.environ.get('ABLAGE_DOWNLOADS_PATH',str(Path.home()/'Library/Mobile Documents/com~apple~CloudDocs/Downloads'))))
+    print(json.dumps({'prepared':len(result['items']),'skipped':result['skipped'],'mode':result['mode']}))
+    sys.exit(0)
 if '--extract-content' in sys.argv:
     from analyze_content import main
     main(sys.argv[2],sys.argv[3])
@@ -9,6 +15,8 @@ if len(sys.argv)>1 and sys.argv[1] in ('--check-duplicates','--check-storage','-
     from checks import child
     child(sys.argv[1][8:],sys.argv[2:])
     sys.exit(0)
+from contextlib import contextmanager
+from policy import read as read_policy, publish as publish_policy, identity
 from analysis import extract, describe
 from checks import isolated_duplicates as duplicates, isolated_sitemap as sitemap, isolated_folders
 from storage import locations, add_location
@@ -42,16 +50,15 @@ UPLOAD_SLOTS = threading.BoundedSemaphore(20)
 UPLOAD_GUARD = threading.Lock()
 RESERVED_BYTES = 0
 
-def config():
-    return json.loads(CONFIG.read_text()) if CONFIG.exists() else {'fallback':'00_Eingang/Manuell zuordnen','rules':[]}
+def config():return read_policy(DATA)
 
-FOLDER_CACHE={'root':None,'time':0,'items':[],'complete':False}
+FOLDER_CACHE={'root':None,'time':0,'items':[],'complete':False,'readable':False}
 FOLDER_LOCK=threading.Lock()
 def folders():
     with FOLDER_LOCK:
         if FOLDER_CACHE['root']!=str(DRIVE) or time.monotonic()-FOLDER_CACHE['time']>20:
             index=isolated_folders(DRIVE)
-            FOLDER_CACHE.update(root=str(DRIVE),time=time.monotonic(),items=index['items'],complete=index['complete'])
+            FOLDER_CACHE.update(root=str(DRIVE),time=time.monotonic(),items=index['items'],complete=index['complete'],readable=index.get('readable',bool(index['items'])))
         return FOLDER_CACHE['items'][:]
 
 def target_folder(value):
@@ -65,7 +72,7 @@ def target_folder(value):
 
 def confirmation(item):
     source,name=resolve_item(item);target_folder(item['folder']);name=safe_name(item.get('proposedName') or name);stat=source.stat()
-    payload=json.dumps([str(source),stat.st_size,stat.st_mtime_ns,item['folder'],name],ensure_ascii=False).encode()
+    payload=json.dumps([str(source),stat.st_size,stat.st_mtime_ns,item['folder'],name,config()],ensure_ascii=False).encode()
     return hmac.new(TOKEN.encode(),payload,hashlib.sha256).hexdigest()
 
 def digest(p):
@@ -93,12 +100,51 @@ def destination(name):
     if len(leaves)==1:return next(iter(leaves)), 'Eindeutiger Inhalts-/Namensbezug · Ziel bitte bestätigen'
     return c['fallback'], ('Mehrere Ziele passen' if leaves else 'Inhalt nicht eindeutig zuordenbar')+' · Sammelordner vorgeschlagen'
 
+@contextmanager
 def db():
-    c=sqlite3.connect(str(DATA/'history.sqlite')); c.execute('CREATE TABLE IF NOT EXISTS events (time TEXT DEFAULT CURRENT_TIMESTAMP, name TEXT, folder TEXT, sha TEXT, status TEXT)'); return c
+    c=sqlite3.connect(str(DATA/'history.sqlite'))
+    try:
+        c.execute('CREATE TABLE IF NOT EXISTS events (time TEXT DEFAULT CURRENT_TIMESTAMP, name TEXT, folder TEXT, sha TEXT, status TEXT)')
+        c.execute('CREATE TABLE IF NOT EXISTS processed (fingerprint TEXT PRIMARY KEY)')
+        with c:yield c
+    finally:c.close()
+
+def candidate_snapshot():
+    p=DATA/'review-candidates.json'
+    try:
+        snapshot=json.loads(p.read_text())
+        if Path(snapshot['source']).resolve()!=DOWNLOADS.resolve():return {'items':[]}
+        return snapshot
+    except (OSError,ValueError,KeyError):return {'items':[]}
+
+def candidates():
+    result=[]
+    with db() as c:processed={r[0] for r in c.execute('SELECT fingerprint FROM processed')}
+    for row in candidate_snapshot()['items']:
+        try:
+            source=download_path(row['relative'])
+            if row['fingerprint'] in processed or identity(source)!=row['fingerprint']:continue
+            folder,reason=destination(source.name)
+            result.append({'id':row['relative'],'source':'automation','name':source.name,'size':row['size'],'folder':folder,'reason':reason,'selected':False,'status':'Historische Übernahme – Cloud-Prüfung erforderlich' if row.get('history') else 'Vorbereitet · Freigabe erforderlich','history':row.get('history'),'policyHold':bool(row.get('history'))})
+        except (OSError,ValueError,KeyError):continue
+    return result
 
 def state():
-    with db() as c: history=[dict(zip(['time','name','folder','status'],r)) for r in c.execute('SELECT time,name,folder,status FROM events ORDER BY rowid DESC LIMIT 30')]
-    return {'drive':DRIVE.is_dir(),'downloads':DOWNLOADS.is_dir(),'drivePath':str(DRIVE),'downloadsPath':str(DOWNLOADS),'folders':folders(),'config':config(),'history':history,'folderIndexComplete':FOLDER_CACHE['complete']}
+    with db() as c:
+        history=[dict(zip(['time','name','folder','status'],r)) for r in c.execute('SELECT time,name,folder,status FROM events ORDER BY rowid DESC LIMIT 30')]
+        processed={r[0] for r in c.execute('SELECT fingerprint FROM processed')}
+    available=folders();settings=publish_policy(DATA);fallback_ready=settings['fallback'] in available
+    connection={'local':'readable' if FOLDER_CACHE['readable'] else 'unavailable','structure':'incomplete' if not FOLDER_CACHE['complete'] else 'fallback_missing' if not fallback_ready else 'local_ready','cloud':'unverified','fallbackReady':fallback_ready,'checkedAt':time.time()}
+    return {'drive':FOLDER_CACHE['readable'],'downloads':DOWNLOADS.is_dir(),'drivePath':str(DRIVE),'downloadsPath':str(DOWNLOADS),'folders':available,'config':settings,'history':history,'connection':connection,'folderIndexComplete':FOLDER_CACHE['complete'],'preparedCount':sum(r.get('fingerprint') not in processed for r in candidate_snapshot()['items'])}
+
+def download_path(value):
+    if not isinstance(value,str) or value.startswith('/') or '\\' in value:raise ValueError('Ungültiger Download-Pfad')
+    current=DOWNLOADS
+    for part in value.split('/'):
+        safe_name(part);current=current/part
+        if current.is_symlink():raise ValueError('Verknüpfungen werden nicht geöffnet')
+    if not current.is_file():raise ValueError('Quelldatei nicht verfügbar')
+    return current
 
 def safe_name(n):
     if not isinstance(n,str) or not n or n.startswith('.') or '/' in n or '\\' in n or any(ord(c)<32 for c in n) or len(n.encode('utf-8'))>240: raise ValueError('Ungültiger Datei- oder Ordnername')
@@ -129,6 +175,11 @@ def get_staged_items():
 def resolve_item(item):
     if item['source']=='downloads':
         name=safe_name(item['id']); source=DOWNLOADS/name
+    elif item['source']=='automation':
+        source=download_path(item['id']);name=source.name
+        known={r['relative'] for r in candidate_snapshot()['items']}
+        if item['id'] not in known:raise ValueError('Download wurde nicht zur Prüfung vorbereitet')
+        if any(r['relative']==item['id'] and r.get('history') for r in candidate_snapshot()['items']):raise ValueError('Historischer Migrationsnachweis: vor erneuter Übernahme Cloud-Erreichbarkeit prüfen')
     elif item['source']=='upload':
         ident=item['id']
         if not re.fullmatch('[a-f0-9]{32}',ident): raise ValueError('Ungültige Upload-ID')
@@ -173,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
             b=(ROOT/'web/index.html').read_text().replace('__TOKEN__',TOKEN).replace('__NONCE__',NONCE).encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
         elif path=='/upload-queue.js':
             b=(ROOT/'web/upload-queue.js').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/javascript; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+        elif path=='/api/candidates': self.send(candidates())
         elif path=='/api/staged': self.send(get_staged_items())
         elif path=='/api/storage': self.send(locations(DATA,DRIVE,DOWNLOADS))
         elif path=='/api/state': self.send(state())
@@ -221,15 +273,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(sitemap(body['path']))
             if path=='/api/confirm':
                 return self.send({'confirmation':confirmation(body)})
+            if path=='/api/confirm-batch':
+                results=[]
+                for item in body.get('items',[]):
+                    try:results.append({'id':item['id'],'source':item['source'],'confirmation':confirmation(item),'ok':True})
+                    except Exception as error:results.append({'id':item.get('id'),'source':item.get('source'),'ok':False,'error':str(error)})
+                return self.send(results)
             if path=='/api/config':
-                if body['fallback'] not in folders(): raise ValueError('Bitte einen bestehenden Sammelordner auswählen')
+                if body.get('naming','preserve') not in ('preserve','standardize'):raise ValueError('Unbekannte Namensregel')
+                if body['fallback'] not in folders() and body['fallback']!=config()['fallback']: raise ValueError('Bitte einen bestehenden Sammelordner auswählen')
                 for r in body['rules']:
                     if not r['keyword'].strip() or r['folder'] not in folders(): raise ValueError('Regel benötigt Stichwort und vorhandenen Zielordner')
-                temp=DATA/('config-'+secrets.token_hex(8)+'.tmp'); temp.write_text(json.dumps(body,ensure_ascii=False)); temp.replace(CONFIG); return self.send({'ok':True})
+                temp=DATA/('config-'+secrets.token_hex(8)+'.tmp'); temp.write_text(json.dumps({'fallback':body['fallback'],'rules':body['rules'],'naming':body.get('naming','preserve')},ensure_ascii=False)); temp.replace(CONFIG); publish_policy(DATA); return self.send({'ok':True})
             if path=='/api/analyze':
                 source,name=resolve_item(body)
                 content=extract(source,name)
-                report=describe(name,content['text'])
+                report=describe(name,content['text'],config()['naming'])
                 folder,reason=destination(name+' '+content['text'])
                 report.update({'folder':folder,'reason':reason,'method':content['method'],'duplicates':duplicates(source,DRIVE)})
                 return self.send(report)
@@ -248,6 +307,8 @@ class Handler(BaseHTTPRequestHandler):
                             if duplicate['matches']:
                                 status='Bereits vorhanden: '+duplicate['matches'][0]
                                 with db() as c: c.execute('INSERT INTO events(name,folder,sha,status) VALUES(?,?,?,?)',(name,folder,'',status))
+                                if item['source']=='automation':
+                                    with db() as c:c.execute('INSERT OR IGNORE INTO processed VALUES(?)',(identity(source),))
                                 if item['source']=='upload':
                                     source.unlink(); (STAGE/(item['id']+'.json')).unlink()
                                 results.append({'id':item['id'],'ok':True,'status':status})
@@ -266,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
                                 finally: temp.unlink(missing_ok=True)
                                 status='Kopiert & geprüft'+(' · Dublettenprüfung unvollständig' if not duplicate['complete'] else '')
                             with db() as c: c.execute('INSERT INTO events(name,folder,sha,status) VALUES(?,?,?,?)',(name,folder,sha,status))
+                            if item['source']=='automation':
+                                with db() as c:c.execute('INSERT OR IGNORE INTO processed VALUES(?)',(identity(source),))
                             if item['source']=='upload': source.unlink(); (STAGE/(item['id']+'.json')).unlink()
                             results.append({'id':item['id'],'ok':True,'status':status})
                         except Exception as e: results.append({'id':item.get('id'),'ok':False,'error':str(e)})

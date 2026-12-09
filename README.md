@@ -70,3 +70,15 @@ Der gewünschte Sammelordner ist `00_Eingang/Manuell zuordnen`. Er muss bereits 
 Die lokale Zuordnung nutzt eindeutige Stichwortregeln und eindeutige Bezüge zwischen Dateiname/lesbarem Inhalt und vorhandenen Ordnernamen. Bei mehreren passenden Zweigen oder fehlendem Bezug wird der Sammelordner vorgeschlagen. Das ist eine nachvollziehbare Heuristik und keine allgemeine semantische KI-Klassifikation. Alle Vorschläge sind änderbar.
 
 Vor jeder Ablage muss „Ziel bestätigen“ für die Datei betätigt werden. Die Bestätigung ist an die Datei, ihre Größe/Änderungszeit, den Namen und das konkrete Ziel gebunden. Änderungen heben die Bestätigung auf; auch der Server weist unbestätigte bzw. veränderte Aufträge ab.
+
+## Version 0.4 – Prüfung und gemeinsame Freigabe
+
+Die Verbindungsanzeige trennt die Lesbarkeit der lokalen Drive-Ansicht, die Vollständigkeit des lokalen Ordnerindex und die Cloud-Bestätigung. Ohne direkten Cloud-Nachweis bleibt diese ausdrücklich „nicht geprüft“. Ein lokal lesbarer Ordner allein wird nicht als erfolgreiche Cloud-Verbindung oder bestätigter Upload ausgegeben.
+
+Die Dokumenterkennung gewichtet Überschriften, typische beschriftete Belegmerkmale und Dateinamen. Bloße Erwähnungen von „Rechnung“ in einem Angebot führen nicht zur Rechnungsklassifikation. Hinweise, Konfidenz und Datumsquelle stehen in der Vorschau. DD-MM-YYYY wird zusätzlich erkannt. Ein eindeutig beschriftetes Inhaltsdatum wird bei einem Konflikt als Vorschlag gezeigt; die Warnung bleibt erhalten und der Originalname wird standardmäßig bewahrt. Unter den gemeinsamen Regeln ist die bisherige Vereinheitlichung weiter wählbar.
+
+„Auswahl prüfen & freigeben“ zeigt den gesamten ausgewählten Stapel mit Originalnamen, Namensvorschlägen, Zielordnern und Hinweisen. Erst ein ausdrückliches Bestätigen nach der Kontroll-Checkbox erzeugt Freigaben. Der separate Ablageknopf führt die Kopien aus. Änderungen an Datei, Namen, Ziel oder gemeinsamen Regeln machen alte Freigaben serverseitig ungültig. Eine Freigabe selbst schreibt noch keine Cloud-Dateien.
+
+Die App veröffentlicht ihre versionierten Regeln nach `~/Library/Application Support/Ablage/shared-policy.json`. `ablage-server --prepare-downloads` erstellt nur lokale Prüfmetadaten und niemals Uploads. Vorbereitete Downloads werden über die entsprechende Schaltfläche in die App geholt und müssen denselben Freigabeweg durchlaufen. Originale bleiben erhalten. Bereits von der App verarbeitete Quellen werden anhand ihrer Quelle, Größe und Änderungszeit nicht erneut angeboten; geänderte Quellen gelten als neue Prüfung.
+
+Historische Downloads-Migrationsnachweise werden bei passenden Quellpfaden übernommen, aber nicht mit aktuellen Cloud-Nachweisen verwechselt. Solche Vorbereitungsfälle bleiben zur Cloud-Prüfung gesperrt. Die täglichen Vorbereitungsläufe verwenden dasselbe Regelwerk. Die App übernimmt keine Zugangsdaten oder Freigaberechte aus der früheren Migration.

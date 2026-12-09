@@ -16,16 +16,24 @@ with tempfile.TemporaryDirectory() as tmp:
   def post(path,value,raw=False):
    body=value if raw else json.dumps(value).encode()
    return json.load(urlopen(Request(base+'/api/'+path,data=body,headers={'X-App-Token':token}),timeout=15))
+  state=json.load(urlopen(Request(base+'/api/state',headers={'X-App-Token':token}),timeout=10))
+  assert state['connection']['cloud']=='unverified'
   post('config',{'fallback':'Eingang','rules':[]})
   item=post('upload?name=scan.pdf',pdf.read_bytes(),True)
   analysis=post('analyze',item)
   assert analysis['date']=='2026-12-03',analysis
   assert analysis['method'].startswith('PDF-Text'),analysis
   item.update(analysis)
-  item.update(post('confirm',item))
+  [approval]=post('confirm-batch',{'items':[item]})
+  assert approval['ok'];item.update(approval)
   result=post('commit',{'items':[item]})
   assert result[0]['ok'],result
   assert (drive/'Eingang'/analysis['proposedName']).read_bytes()==pdf.read_bytes()
+  old=downloads/'ready.txt';old.write_text('Angebot Testprojekt');os.utime(old,(0,0))
+  prepared=subprocess.run([str(binary),'--prepare-downloads'],env=env,capture_output=True,text=True,check=True,timeout=10)
+  assert json.loads(prepared.stdout)['mode']=='prepare_only'
+  assert len(json.load(urlopen(Request(base+'/api/candidates',headers={'X-App-Token':token}),timeout=10)))==1
+  assert old.exists()
   print('Gebündelte App: Start, PDF-Analyse, Benennung und verifizierte Ablage erfolgreich.')
  finally:
   process.terminate();process.wait(timeout=10)
