@@ -78,6 +78,28 @@ class ParallelAndSecurity(unittest.TestCase):
   self.assertTrue(json.load(self.request('/api/commit',{'items':[item]}))[0]['ok'])
   self.assertEqual(json.load(self.request('/api/candidates')),[]);self.assertTrue(file.exists());self.assertEqual(file.read_bytes(),before)
   self.assertFalse(read(app.DATA)['safety']['create_folders'])
+ def test_changed_prepared_source_requires_new_preparation(self):
+  from policy import prepare
+  file=app.DOWNLOADS/'document.txt';file.write_text('Original version')
+  os.utime(file,(time.time()-700,time.time()-700))
+  prepare(app.DATA,app.DOWNLOADS)
+  item=json.load(self.request('/api/candidates'))[0];item['folder']='Eingang'
+  item.update(json.load(self.request('/api/confirm',item)))
+  file.write_text('Changed document, not the previously prepared version')
+  os.utime(file,(time.time()-700,time.time()-700))
+  self.assertEqual(json.load(self.request('/api/candidates')),[])
+  for endpoint in ('/api/analyze','/api/confirm'):
+   with self.assertRaises(HTTPError) as caught:self.request(endpoint,item)
+   self.assertEqual(caught.exception.code,400)
+   self.assertIn('erneut vorbereiten',json.load(caught.exception)['error'])
+  self.assertFalse(json.load(self.request('/api/commit',{'items':[item]}))[0]['ok'])
+  self.assertFalse((app.DRIVE/'Eingang'/file.name).exists())
+  prepare(app.DATA,app.DOWNLOADS)
+  fresh=json.load(self.request('/api/candidates'))[0];fresh['folder']='Eingang'
+  fresh.update(json.load(self.request('/api/confirm',fresh)))
+  self.assertTrue(json.load(self.request('/api/commit',{'items':[fresh]}))[0]['ok'])
+  self.assertEqual((app.DRIVE/'Eingang'/file.name).read_bytes(),file.read_bytes())
+  self.assertTrue(file.exists())
  def test_connection_does_not_claim_cloud_success(self):
   state=json.load(self.request('/api/state'))
   self.assertEqual(state['connection']['local'],'readable');self.assertEqual(state['connection']['cloud'],'unverified')

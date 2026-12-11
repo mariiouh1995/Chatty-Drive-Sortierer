@@ -177,9 +177,11 @@ def resolve_item(item):
         name=safe_name(item['id']); source=DOWNLOADS/name
     elif item['source']=='automation':
         source=download_path(item['id']);name=source.name
-        known={r['relative'] for r in candidate_snapshot()['items']}
-        if item['id'] not in known:raise ValueError('Download wurde nicht zur Prüfung vorbereitet')
-        if any(r['relative']==item['id'] and r.get('history') for r in candidate_snapshot()['items']):raise ValueError('Historischer Migrationsnachweis: vor erneuter Übernahme Cloud-Erreichbarkeit prüfen')
+        # Use one snapshot and verify that the prepared file is still current.
+        row=next((r for r in candidate_snapshot()['items'] if r['relative']==item['id']),None)
+        if row is None:raise ValueError('Download wurde nicht zur Prüfung vorbereitet')
+        if row.get('history'):raise ValueError('Historischer Migrationsnachweis: vor erneuter Übernahme Cloud-Erreichbarkeit prüfen')
+        if identity(source)!=row['fingerprint']:raise ValueError('Quelldatei seit der Vorbereitung verändert; bitte erneut vorbereiten und prüfen')
     elif item['source']=='upload':
         ident=item['id']
         if not re.fullmatch('[a-f0-9]{32}',ident): raise ValueError('Ungültige Upload-ID')
